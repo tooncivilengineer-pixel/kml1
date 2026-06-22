@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ระบบแปลง KML เป็น DXF</title>
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- โหลดเฉพาะไลบรารีช่วยแปลง KML เป็น GeoJSON -->
+    <script src="https://unpkg.com/@mapbox/togeojson@0.16.0/togeojson.js"></script>
+    
+</head>
+<body class="bg-gray-100 p-8">
+    <div class="max-w-4xl mx-auto bg-white p-8 rounded-2xl shadow-xl">
+        <h1 class="text-2xl font-bold mb-6 text-center">📂 ระบบอัปโหลด KML และแปลงเป็น DXF</h1>
+        
+        <div class="border-2 border-dashed border-gray-300 p-10 text-center rounded-xl bg-gray-50">
+            <input type="file" id="kmlFile" accept=".kml" class="hidden" onchange="handleFile(event)">
+            <label for="kmlFile" class="cursor-pointer bg-indigo-600 text-white px-6 py-3 rounded-lg hover:bg-indigo-700 transition">
+                เลือกไฟล์ KML
+            </label>
+            <p id="fileName" class="mt-4 text-gray-600">ยังไม่ได้เลือกไฟล์</p>
+        </div>
+
+        <button id="convertBtn" onclick="convertToDxf()" disabled class="w-full mt-6 bg-gray-400 text-white font-bold py-4 rounded-xl cursor-not-allowed transition">
+            แปลงและดาวน์โหลดไฟล์ .dxf
+        </button>
+    </div>
+
+    <script>
+        let kmlLines = []; // เปลี่ยนมารองรับพิกัดเส้นหลายๆ เส้นพร้อมกัน
+
+        function handleFile(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+            document.getElementById('fileName').innerText = "ไฟล์ที่เลือก: " + file.name;
+
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                const parser = new DOMParser();
+                const kmlDom = parser.parseFromString(e.target.result, 'text/xml');
+                const geojson = toGeoJSON.kml(kmlDom);
+                
+                kmlLines = [];
+                // ค้นหาพิกัดเส้นทั้งหมดในไฟล์ KML ทั้ง LineString ปกติและ MultiLineString
+                if (geojson && geojson.features) {
+                    geojson.features.forEach(f => {
+                        if (f.geometry && f.geometry.type === "LineString") {
+                            kmlLines.push(f.geometry.coordinates);
+                        } else if (f.geometry && f.geometry.type === "MultiLineString") {
+                            f.geometry.coordinates.forEach(line => kmlLines.push(line));
+                        }
+                    });
+                }
+                
+                if (kmlLines.length > 0) {
+                    const btn = document.getElementById('convertBtn');
+                    btn.disabled = false;
+                    btn.classList.remove('bg-gray-400', 'cursor-not-allowed');
+                    btn.classList.add('bg-blue-600', 'hover:bg-blue-700');
+                } else {
+                    alert("ไม่พบข้อมูลเส้นทางในไฟล์ KML นี้");
+                }
+            };
+            reader.readAsText(file);
+        }
+
+        // ฟังก์ชันสร้างโครงสร้างไฟล์ DXF รูปแบบ POLYLINE แบบคลาสสิก (รองรับ CAD 100%)
+        function generateDXFString(lines) {
+            let dxf = [];
+            
+            // ส่วนหัวและจุดเริ่มต้นของข้อมูล
+            dxf.push("  0", "SECTION");
+            dxf.push("  2", "ENTITIES");
+            
+            // วนลูปวาดเส้นทั้งหมด
+            lines.forEach(coordinates => {
+                dxf.push("  0", "POLYLINE");
+                dxf.push("  8", "KML_ROUTE"); // ชื่อ Layer ใน CAD
+                dxf.push(" 66", "1"); // เปิดโหมดอ่านจุด (Vertex follows)
+                
+                // ใส่พิกัดของแต่ละจุดที่ต่อกันเป็นเส้น
+                coordinates.forEach(coord => {
+                    dxf.push("  0", "VERTEX");
+                    dxf.push("  8", "KML_ROUTE");
+                    dxf.push(" 10", coord[0].toString()); // ค่า X (Longitude)
+                    dxf.push(" 20", coord[1].toString()); // ค่า Y (Latitude)
+                    dxf.push(" 30", "0.0");               // ค่า Z (ระดับความสูง)
+                });
+                
+                // สิ้นสุดการวาดเส้นแต่ละเส้น
+                dxf.push("  0", "SEQEND");
+                dxf.push("  8", "KML_ROUTE");
+            });
+            
+            // จบไฟล์
+            dxf.push("  0", "ENDSEC");
+            dxf.push("  0", "EOF");
+            
+            return dxf.join("\n");
+        }
+
+        function convertToDxf() {
+            if (kmlLines.length === 0) return;
+
+            // สร้างสตริงโครงสร้าง DXF
+            const dxfContent = generateDXFString(kmlLines);
+
+            // สร้างไฟล์ Blob และบังคับดาวน์โหลด
+            const blob = new Blob([dxfContent], { type: 'application/dxf' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'converted_kml_route.dxf';
+            a.click();
+            
+            // คืนค่าหน่วยความจำ
+            setTimeout(() => URL.revokeObjectURL(url), 100);
+        }
+    </script>
+</body>
+</html>
